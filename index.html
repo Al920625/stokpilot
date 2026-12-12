@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StokPilot — Agentic DCA &amp; Guardrail Agent for Tokenized Stocks on Base</title>
+<style>
+  :root { --blue:#0052ff; --ink:#0a0b0d; --mut:#5b6470; --line:#e3e8ef; --bg:#f6f8fb; --ok:#067647; --warn:#b54708; --bad:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--blue); color:#fff; padding:28px 20px; }
+  header h1 { margin:0 0 6px; font-size:28px; }
+  header p { margin:0; opacity:.92; max-width:760px; line-height:1.5; }
+  main { max-width:960px; margin:0 auto; padding:20px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:16px; }
+  h2 { margin:0 0 10px; font-size:18px; }
+  .mut { color:var(--mut); font-size:13px; line-height:1.5; }
+  textarea { width:100%; min-height:64px; border:1px solid var(--line); border-radius:10px; padding:10px; font:inherit; resize:vertical; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  button { border:0; border-radius:999px; padding:10px 18px; font:inherit; font-weight:600; cursor:pointer; background:var(--blue); color:#fff; }
+  button.ghost { background:#fff; color:var(--blue); border:1px solid var(--blue); }
+  button:disabled { opacity:.5; cursor:default; }
+  .chip { display:inline-block; background:#eef4ff; color:var(--blue); border-radius:999px; padding:3px 10px; font-size:12px; font-weight:600; margin:2px 4px 2px 0; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--mut); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .buy { color:var(--ok); font-weight:700; }
+  .skip { color:var(--warn); font-weight:700; }
+  .log { list-style:none; margin:0; padding:0; max-height:260px; overflow:auto; }
+  .log li { padding:9px 4px; border-bottom:1px solid var(--line); font-size:14px; line-height:1.45; }
+  .log li b.buy { color:var(--ok); } .log li b.skip { color:var(--warn); }
+  .pill { display:inline-block; border-radius:6px; padding:1px 7px; font-size:11px; font-weight:700; }
+  .pill.live { background:#dcfae6; color:var(--ok); }
+  .pill.seed { background:#fef0c7; color:var(--warn); }
+  .pill.paper { background:#eef4ff; color:var(--blue); }
+  .warnbox { background:#fffaeb; border:1px solid #fedf89; border-radius:10px; padding:12px; font-size:13px; line-height:1.55; }
+  pre { background:#0a0b0d; color:#d1fadf; padding:14px; border-radius:10px; overflow:auto; font-size:12px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:640px){ .grid{ grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🤖 StokPilot</h1>
+  <p>An agentic DCA &amp; guardrail agent for tokenized stocks on Base. Tell it what you want in plain
+  language — it compiles your intent into an auditable plan, checks five guardrails before every
+  buy, and explains every decision it makes. <span class="pill paper">PAPER TRADING DEMO</span></p>
+</header>
+<main>
+  <div class="card warnbox">
+    <b>Demo only — no real money, no real trades.</b> Prices below come from the public
+    Coinbase Tokenized Stocks API on Base (or a labelled fallback snapshot from 2026-12-08). NAV is a
+    Chainlink reference value, not a live execution price. Tokenized stocks are certificates over
+    shares, not the shares themselves. This is not investment advice, and the demo does not enable
+    trading for US users. The agent never holds keys or funds; in production it would only act
+    inside a capped allowance you approve.
+  </div>
+
+  <div class="card">
+    <h2>1 · Live token universe on Base <span id="srcBadge" class="pill seed">loading…</span></h2>
+    <p class="mut">Coinbase-issued tokenized stocks, fetched live from
+    <code>api.coinbase.com/v1/tokenized-stocks</code> (no API key). Falls back to a labelled snapshot if the API is unreachable.</p>
+    <table id="tokenTable"><thead><tr><th>Token</th><th>Name</th><th>NAV ref. (US$)</th><th>Contract (Base)</th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>2 · Tell the agent what you want</h2>
+    <textarea id="intent">$50 every payday into NVDA 60% and MSFT 40%, pause if any drops 10% in a day, never pay above $500 for MSFT</textarea>
+    <div class="row">
+      <button id="compileBtn">Compile plan →</button>
+      <button class="ghost" data-example="$25 weekly into AAPL and TSLA, never pay above $400 for AAPL">Example: weekly AAPL + TSLA</button>
+      <button class="ghost" data-example="$100 monthly into NVDA 50%, MSFT 30%, AMZN 20%, pause if any drops 8% in a day">Example: monthly 3-stock</button>
+    </div>
+    <div id="planOut" style="margin-top:12px"></div>
+    <div id="planErrors" class="mut" style="margin-top:8px"></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>3 · Run an agent cycle</h2>
+      <p class="mut">Each cycle the agent checks, in order: NAV freshness → daily-drop pause →
+      NAV-vs-price sanity → your price cap → your lifetime budget cap. Only then does it paper-buy.</p>
+      <div class="row">
+        <button id="runBtn" disabled>▶ Run agent cycle</button>
+        <button id="shockBtn" class="ghost" disabled>⚡ Simulate NVDA −12% day</button>
+        <button id="resetBtn" class="ghost">Reset demo</button>
+      </div>
+      <div id="cycleOut" style="margin-top:12px"></div>
+    </div>
+    <div class="card">
+      <h2>Paper portfolio</h2>
+      <div id="portfolioOut" class="mut">No trades yet. Compile a plan and run a cycle.</div>
+      <h2 style="margin-top:16px">Guardrails (always on)</h2>
+      <ul class="mut" style="line-height:1.7; padding-left:18px">
+        <li>Refuses to trade on NAV older than 60 min (stale-reference block)</li>
+        <li>Pauses a token down ≥ your threshold in a day</li>
+        <li>Blocks buys &gt;5% away from NAV (possible depeg)</li>
+        <li>Enforces your per-token price caps</li>
+        <li>Enforces a $500 lifetime budget cap</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Agent decision log</h2>
+    <ul class="log" id="log"><li class="mut">Decisions will appear here, with the reason for every buy and every skip.</li></ul>
+  </div>
+
+  <div class="card">
+    <h2>How it works (for the judges)</h2>
+    <p class="mut">Why this is different from auto-portfolio agents (e.g. Glider): StokPilot is
+    <b>paycheck-driven, not calendar-only</b> — DCA is anchored to income events; guardrails are
+    <b>first-class and enforced before execution</b>, not after; and every decision is logged with a
+    human-readable reason. The same policy is expressed as an on-chain contract
+    (<code>contracts/StokPilotPolicy.sol</code>) for Base Sepolia, so the caps a user sets in plain
+    language become enforceable limits, not just UI promises. Execution in this demo is simulated
+    (paper trades, $0 spent); the contracts are source-only and not yet deployed — see README.</p>
+    <pre id="planJson">// Compiled plan JSON appears here after you press "Compile plan →".</pre>
+    <div class="row"><button id="exportBtn" class="ghost" disabled>Download plan JSON</button></div>
+  </div>
+
+  <p class="mut" style="text-align:center">StokPilot — built for Base Stocks Maxxing Season (Agentic Stock Finance track), Dec 2026.
+  <br>Sources: base.org/stocksmaxxing · docs.base.org Tokenized Stocks API · Official Rules. No purchase necessary to enter or win.</p>
+</main>
+
+<script type="module">
+import { parseIntent, validatePlan, evaluateCycle, applyDecisions, emptyPortfolio, demoQuote, SUPPORTED } from "./agent-core.js";
+
+const API = "https://api.coinbase.com/v1/tokenized-stocks?page_size=500&include_zero_supply=false";
+let tokens = [];        // {symbol,name,nav_price,contract_address,multiplier}
+let live = false;
+let plan = null, portfolio = emptyPortfolio(), step = 0, shock = {};
+
+const $ = (id) => document.getElementById(id);
+const fmt = (n, d=2) => n == null ? "—" : Number(n).toLocaleString("en-US", {minimumFractionDigits:d, maximumFractionDigits:d});
+
+async function loadTokens() {
+  try {
+    const res = await fetch(API);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    tokens = (data.tokens || []).filter(t => SUPPORTED.includes(t.symbol));
+    live = tokens.length > 0;
+  } catch (e) { live = false; }
+  if (!live) {
+    const seed = await (await fetch("./data/tokens-seed.json")).json();
+    tokens = seed.tokens;
+  }
+  $("srcBadge").textContent = live ? "● LIVE API" : "● SEEDED SNAPSHOT 2026-12-08";
+  $("srcBadge").className = "pill " + (live ? "live" : "seed");
+  $("tokenTable").querySelector("tbody").innerHTML = tokens.map(t =>
+    `<tr><td><b>${t.symbol}</b></td><td>${t.name}</td><td>$${fmt(t.nav_price)}</td><td><code>${t.contract_address.slice(0,10)}…${t.contract_address.slice(-6)}</code></td></tr>`).join("");
+}
+
+function quotes() {
+  const out = {};
+  for (const t of tokens) {
+    if (t.nav_price == null) { out[t.symbol] = { price: null, prevClose: null, navPrice: null, navUpdatedAtMs: null }; continue; }
+    const q = demoQuote(t.symbol, t.nav_price, step, shock[t.symbol] || 0);
+    out[t.symbol] = q;
+  }
+  return out;
+}
+
+function renderPortfolio() {
+  const rows = Object.entries(portfolio.holdings);
+  $("portfolioOut").innerHTML = rows.length === 0
+    ? "No trades yet. Compile a plan and run a cycle."
+    : `<table><thead><tr><th>Token</th><th>Shares</th><th>Spent (paper US$)</th></tr></thead><tbody>${
+        rows.map(([s,h]) => `<tr><td><b>${s}</b></td><td>${h.shares}</td><td>$${fmt(h.spentUsdc)}</td></tr>`).join("")
+      }</tbody></table><p style="margin-top:8px">Total spent: <b>$${fmt(portfolio.spentUsdc)}</b> of $${plan?.maxTotalUsdc ?? 500} cap · Paper trades: <b>${portfolio.trades}</b></p>`;
+}
+
+function logDecisions(decisions, cycleNo) {
+  const ul = $("log");
+  if (ul.querySelector(".mut")) ul.innerHTML = "";
+  for (const d of decisions) {
+    const li = document.createElement("li");
+    li.innerHTML = `<b class="${d.action === "BUY" ? "buy" : "skip"}">${d.action}</b> · cycle ${cycleNo} · <b>${d.symbol}</b> — ${d.reason}`;
+    ul.prepend(li);
+  }
+}
+
+$("compileBtn").onclick = () => {
+  const { intent, errors } = parseIntent($("intent").value);
+  const verrs = validatePlan(intent);
+  plan = intent; step = 0; shock = {};
+  $("planErrors").innerHTML = [...errors, ...verrs].map(e => "⚠ " + e).join("<br>") || "";
+  $("planOut").innerHTML = `<div>${intent.allocations.map(a => `<span class="chip">${a.symbol} · ${a.pct}% · $${fmt(intent.amountUsdc * a.pct / 100)} / buy</span>`).join("")}</div>
+    <p class="mut" style="margin-top:8px">$${intent.amountUsdc} ${intent.frequency} · pause if a token drops ${intent.pauseOnDailyDropPct}% in a day · NAV staleness limit ${intent.navStaleMinutes} min · lifetime cap $${intent.maxTotalUsdc}${Object.keys(intent.caps).length ? " · caps: " + Object.entries(intent.caps).map(([s,c]) => `${s} ≤ $${c}`).join(", ") : ""}</p>`;
+  $("planJson").textContent = JSON.stringify(intent, null, 2);
+  $("runBtn").disabled = false; $("shockBtn").disabled = false; $("exportBtn").disabled = false;
+  renderPortfolio();
+};
+
+$("runBtn").onclick = () => {
+  step += 1;
+  const { decisions } = evaluateCycle(plan, quotes(), Date.now(), { spentUsdc: portfolio.spentUsdc });
+  portfolio = applyDecisions(portfolio, decisions);
+  logDecisions(decisions, step);
+  const buys = decisions.filter(d => d.action === "BUY").length;
+  $("cycleOut").innerHTML = `<p class="mut">Cycle ${step}: <b class="buy">${buys} buy(s)</b>, <b class="skip">${decisions.length - buys} skipped</b>. ${shock.NVDAc ? "⚡ NVDA shock still active — press Reset to clear." : ""}</p>`;
+  renderPortfolio();
+};
+
+$("shockBtn").onclick = () => { shock.NVDAc = -12; $("cycleOut").innerHTML = `<p class="mut">⚡ Simulated: NVDA −12% on the day. Run a cycle and watch the agent pause NVDA instead of buying the dip blind.</p>`; };
+$("resetBtn").onclick = () => { portfolio = emptyPortfolio(); step = 0; shock = {}; $("log").innerHTML = `<li class="mut">Decisions will appear here, with the reason for every buy and every skip.</li>`; $("cycleOut").innerHTML = ""; renderPortfolio(); };
+$("exportBtn").onclick = () => {
+  const blob = new Blob([JSON.stringify(plan, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "stokpilot-plan.json"; a.click();
+};
+document.querySelectorAll("[data-example]").forEach(b => b.onclick = () => { $("intent").value = b.dataset.example; $("compileBtn").click(); });
+
+loadTokens().then(renderPortfolio);
+</script>
+</body>
+</html>

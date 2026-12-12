@@ -1,0 +1,1 @@
+{"description":"StokPilot — agentic DCA & guardrail agent for tokenized stocks on Base (Base Stocks Maxxing Season, Agentic Stock Finance track). Paper-trading demo; no real funds.","license":"MIT","name":"stokpilot","private":true,"scripts":{"serve":"python3 -m http.server 8471","test":"node --test test/agent.test.mjs"},"type":"module","version":"0.1.0"}
